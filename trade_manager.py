@@ -112,6 +112,12 @@ class TradeManager:
         closed_net = sum(c.net_pnl for c in self.closed_trades)
         return round(closed_net + partial_gross, 2)
 
+    def today_realized_net_pnl(self, now_ist: Optional[datetime] = None) -> float:
+        today_str = (now_ist or datetime.now(IST)).strftime("%Y-%m-%d")
+        partial_gross = sum(p.realized_gross for p in self.open_positions.values())
+        today_closed = sum(c.net_pnl for c in self.closed_trades if (c.closed_at_iso or "").startswith(today_str))
+        return round(today_closed + partial_gross, 2)
+
     @property
     def profit_lock_active(self) -> bool:
         return self.realized_net_pnl >= (self.cfg.capital * self.cfg.profit_lock_trigger_pct)
@@ -238,9 +244,9 @@ class TradeManager:
             f"{closed.symbol} {closed.side} · {reason} · Net ₹{closed.net_pnl:+.2f} (Costs ₹{closed.total_costs:.2f})",
         )
 
-        # Daily loss circuit breaker check
-        if self.realized_net_pnl <= -(self.cfg.capital * self.cfg.max_daily_loss_pct) and not self.halted:
-            self.kill_switch("DAILY LOSS CIRCUIT BREAKER (-2.5%)", {s: p.ltp for s, p in self.open_positions.items()}, now)
+        # Daily loss circuit breaker check (strictly TODAY's net P&L, not past days)
+        if self.today_realized_net_pnl(now) <= -(self.cfg.capital * self.cfg.max_daily_loss_pct) and not self.halted:
+            self.kill_switch(f"DAILY LOSS CIRCUIT BREAKER (-{self.cfg.max_daily_loss_pct*100:.1f}%)", {s: p.ltp for s, p in self.open_positions.items()}, now)
         return closed
 
     def on_tick(self, symbol: str, ltp: float, now_ist: Optional[datetime] = None) -> Optional[str]:
