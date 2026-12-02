@@ -47,13 +47,13 @@ class QuantXConfig:
 
     # SEBI 2026 & NSE MIS execution controls
     mis_leverage: float = 5.0
-    safe_bp_ratio: float = 0.58  # Max 58% of 5x buying power per position
+    safe_bp_ratio: float = 0.72  # Max 58% of 5x buying power per position
     limit_buffer_pct: float = 0.0010  # ±0.10% marketable limit buffer (no market orders)
     max_ops_per_sec: int = 8  # Stay safely under NSE 10 OPS TOPS threshold
     static_ip_label: str = os.getenv("QUANTX_STATIC_IP", "UNSET_CONFIGURE_VPS_IP")
 
     # Session timings (IST)
-    entry_start_ist: str = "09:20"
+    entry_start_ist: str = "09:30"
     entry_cutoff_ist: str = "14:30"
     hard_exit_ist: str = "15:12"
 
@@ -65,7 +65,7 @@ class QuantXConfig:
     profit_lock_min_score: int = 95         # Only A+ >= 95 setups in Profit-Lock
     max_daily_loss_pct: float = 0.030       # -2.5% daily circuit breaker
     max_open_trades: int = _env_int("QUANTX_MAX_OPEN_TRADES", 2)
-    max_daily_trades: int = _env_int("QUANTX_MAX_DAILY_TRADES", 4)
+    max_daily_trades: int = _env_int("QUANTX_MAX_DAILY_TRADES", 3)
 
     # Institutional liquidity gate
     min_turnover_cr: float = 500.0
@@ -77,12 +77,12 @@ class QuantXConfig:
     depth_long_min: float = 0.56
     depth_short_max: float = 0.44
     ema20_max_atr_dist: float = 1.50
-    atr_sl_mult: float = 1.50
+    atr_sl_mult: float = 1.75
     atr_wick_cushion: float = 0.25
 
     # 50/30/20 Profit-Lock R-Multiple Ladder
     r_risk_slash: float = 0.75
-    r_tp1: float = 1.25
+    r_tp1: float = 1.50
     r_trail_mid: float = 1.75
     r_tp2: float = 2.30
     r_trail_high: float = 2.90
