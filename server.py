@@ -96,8 +96,10 @@ def run_autonomous_cycle() -> None:
     ENGINE_STATE["scan_cycles"] += 1
     ENGINE_STATE["last_scan_ist"] = now_ist.strftime("%H:%M:%S IST")
 
-    # Reset daily halt at 09:15 IST market open
-    if in_hours and now_ist.strftime("%H:%M") == "09:15" and manager.halted:
+    # Reset daily halt & counters automatically on any new NSE trading day
+    today_str = now_ist.strftime("%Y-%m-%d")
+    if in_hours and ENGINE_STATE.get("active_date") != today_str:
+        ENGINE_STATE["active_date"] = today_str
         manager.halted = False
         manager.halt_reason = ""
         manager.daily_trades_count = 0
@@ -157,7 +159,7 @@ def run_autonomous_cycle() -> None:
             turnover_cr=1450.0,
         )
         sig = evaluate_signal(snap, df_5m, df_15m, df_1h, cfg)
-        if sig is not None and sig.score >= 90:
+        if sig is not None and sig.score >= 92:
             found_signals.append(asdict(sig))
             if len(manager.open_positions) < cfg.max_open_trades:
                 manager.open_trade(sig, now_ist=now_ist)
