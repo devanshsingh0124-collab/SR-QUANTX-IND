@@ -58,13 +58,31 @@ def is_nse_market_hours(now_ist: datetime) -> bool:
     return "09:15" <= hhmm <= "15:25"
 
 
+def get_nifty_regime() -> str:
+    """Check ^NSEI (Nifty 50) 15m trend so trades align with broader market."""
+    df_n = fetch_yahoo_nse_5m("^NSEI")
+    if df_n is None or len(df_n) < 30:
+        return "BOTH"
+    df_15 = resample_timeframe(df_n, 3)
+    if len(df_15) < 10:
+        return "BOTH"
+    ema20 = df_15["close"].astype(float).ewm(span=20, adjust=False).mean().iloc[-1]
+    last_c = float(df_15["close"].iloc[-1])
+    if last_c > ema20 * 1.0005:
+        return "LONG"
+    if last_c < ema20 * 0.9995:
+        return "SHORT"
+    return "BOTH"
+
+
 def fetch_yahoo_nse_5m(symbol: str) -> Optional[pd.DataFrame]:
     now_ts = time.monotonic()
     cached = CANDLE_CACHE.get(symbol)
     if cached and (now_ts - cached[0]) < 120.0:
         return cached[1]
 
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}.NS?interval=5m&range=5d"
+    ticker = symbol if symbol.startswith("^") else f"{symbol}.NS"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=5m&range=5d"
     try:
         resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=4)
         if resp.status_code != 200:
@@ -132,6 +150,7 @@ def run_autonomous_cycle() -> None:
     batch = [SCAN_SYMBOLS[(start + i) % len(SCAN_SYMBOLS)] for i in range(5)]
     ENGINE_STATE["rr_index"] = (start + 5) % len(SCAN_SYMBOLS)
 
+    nifty_bias = get_nifty_regime()
     found_signals: List[dict] = []
     for sym in batch:
         df_5m = fetch_yahoo_nse_5m(sym)
@@ -159,7 +178,7 @@ def run_autonomous_cycle() -> None:
             turnover_cr=1450.0,
         )
         sig = evaluate_signal(snap, df_5m, df_15m, df_1h, cfg)
-        if sig is not None and sig.score >= 92:
+        if sig is not None and sig.score >= 93 and (nifty_bias == 'BOTH' or sig.side == nifty_bias):
             found_signals.append(asdict(sig))
             if len(manager.open_positions) < cfg.max_open_trades:
                 manager.open_trade(sig, now_ist=now_ist)
@@ -466,7 +485,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('vCosts').textContent = '-₹' + Math.round(d.total_costs).toLocaleString('en-IN');
 
         document.getElementById('gDaily').textContent = d.daily_trades_count + ' / ' + d.max_daily_trades;
-        document.getElementById('gLoss').textContent = fmtINR(d.realized_net_pnl) + ' / -₹' + Math.round(d.capital * 0.030).toLocaleString('en-IN');
+        document.getElementById('gLoss').textContent = fmtINR(d.today_net_pnl !== undefined ? d.today_net_pnl : d.realized_net_pnl) + ' / -₹' + Math.round(d.capital * 0.030).toLocaleString('en-IN');
         document.getElementById('gRisk').textContent = (d.profit_lock_active ? '0.75%' : '1.5%') + ' (~' + fmtINR(d.capital * (d.profit_lock_active ? 0.005 : 0.015), false) + ')';
         document.getElementById('gFeed').textContent = d.halted ? 'HALTED' : 'ACTIVE / CLEAR';
 
@@ -785,6 +804,7 @@ def sr_status() -> dict:
         "withdrawable_70": withdrawable,
         "compounded_cap": compounded_cap,
         "lot_scale": lot_scale,
+        "today_net_pnl": manager.today_realized_net_pnl(),
         "engine_running": ENGINE_STATE["running"],
         "vault_daily": _build_vault_daily(closed),
     })
