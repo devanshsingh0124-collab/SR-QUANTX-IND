@@ -1,4 +1,4 @@
-# Multi-Engine Confluence & Ensemble Consensus (5 Engines) for SR INDIAN ALGO BOT
+# Multi-Engine Confluence + Buyer/Seller Flow + Event Reversal Engine
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -24,6 +24,8 @@ class TradeSignal:
     ema20_atr_dist: float
     score: int             # 0-100 (A+ >= 95)
     reason: str
+    tp_r: float = 1.80     # Logic-driven RR (1.80R SMC, 2.75R Event Reversal)
+    trade_type: str = "SMC"  # "SMC" | "EVENT"
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,35 @@ def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
     loss = (-delta.clip(upper=0.0)).ewm(alpha=1 / period, adjust=False).mean().replace(0, np.nan)
     rs = gain / loss
     return (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)
+
+
+def _buyer_seller_pressure(df_5m: pd.DataFrame) -> tuple[str, float, float]:
+    """Detect real buyer/seller dominance over the last 3 bars (body + volume delta)."""
+    recent = df_5m.iloc[-3:]
+    net_delta = 0.0
+    total_vol = 0.0
+    for _, row in recent.iterrows():
+        hi = float(row["high"])
+        lo = float(row["low"])
+        op = float(row["open"])
+        cl = float(row["close"])
+        vol = max(1.0, float(row["volume"]))
+        rng = max(0.01, hi - lo)
+        # Signed body ratio (-1 seller dominated to +1 buyer dominated)
+        body_bias = (cl - op) / rng
+        net_delta += body_bias * vol
+        total_vol += vol
+
+    delta_ratio = net_delta / max(1.0, total_vol)  # -1.0 to +1.0
+    last = df_5m.iloc[-1]
+    last_rng = max(0.01, float(last["high"]) - float(last["low"]))
+    close_pos = (float(last["close"]) - float(last["low"])) / last_rng  # 0=low, 1=high
+
+    if delta_ratio >= 0.18 and close_pos >= 0.65:
+        return "BUYERS", round(delta_ratio, 3), round(close_pos, 2)
+    if delta_ratio <= -0.18 and close_pos <= 0.35:
+        return "SELLERS", round(delta_ratio, 3), round(close_pos, 2)
+    return "BALANCED", round(delta_ratio, 3), round(close_pos, 2)
 
 
 def _engine_trend_lock(df_15m: pd.DataFrame, df_1h: pd.DataFrame) -> EngineVote:
@@ -73,12 +104,12 @@ def _engine_smc_structure(df_5m: pd.DataFrame, ltp: float) -> EngineVote:
     if ltp >= swing_hi * 0.9992:
         return EngineVote("SMC", "LONG", 25, "5m Bullish BOS")
     if float(prev_bar["low"]) < swing_lo and float(last_bar["close"]) > swing_lo:
-        return EngineVote("SMC", "LONG", 22, "Bullish Sweep")
+        return EngineVote("SMC", "LONG", 24, "Bullish Sweep")
     if ltp <= swing_lo * 1.0008:
         return EngineVote("SMC", "SHORT", 25, "5m Bearish BOS")
     if float(prev_bar["high"]) > swing_hi and float(last_bar["close"]) < swing_hi:
-        return EngineVote("SMC", "SHORT", 22, "Bearish Sweep")
-    return EngineVote("SMC", "NEUTRAL", 8, "In Range")
+        return EngineVote("SMC", "SHORT", 24, "Bearish Sweep")
+    return EngineVote("SMC", "NEUTRAL", 6, "In Range")
 
 
 def _engine_momentum(ind_5m: pd.DataFrame, ltp: float, cfg: QuantXConfig) -> EngineVote:
@@ -92,32 +123,110 @@ def _engine_momentum(ind_5m: pd.DataFrame, ltp: float, cfg: QuantXConfig) -> Eng
         return EngineVote("Momentum", "NEUTRAL", 0, "Zero ATR")
     ema_dist = abs(ltp - ema20) / atr
     if ema_dist > cfg.ema20_max_atr_dist:
-        return EngineVote("Momentum", "NEUTRAL", 0, f"Extended {ema_dist:.1f}x")
-    if adx < 18.0:
-        return EngineVote("Momentum", "NEUTRAL", 5, f"Low ADX {adx:.0f}")
+        return EngineVote("Momentum", "NEUTRAL", 0, f"Chasing {ema_dist:.1f}x")
+    if adx < 20.0:
+        return EngineVote("Momentum", "NEUTRAL", 4, f"Weak ADX {adx:.0f}")
 
-    pts = 25 if adx >= 24.0 else 20
-    if ltp > ema20 and 50.0 <= rsi_val <= 74.0:
+    pts = 25 if adx >= 25.0 else 20
+    if ltp > ema20 and 52.0 <= rsi_val <= 72.0:
         return EngineVote("Momentum", "LONG", pts, f"ADX {adx:.0f} RSI {rsi_val:.0f}")
-    if ltp < ema20 and 26.0 <= rsi_val <= 50.0:
+    if ltp < ema20 and 28.0 <= rsi_val <= 48.0:
         return EngineVote("Momentum", "SHORT", pts, f"ADX {adx:.0f} RSI {rsi_val:.0f}")
-    return EngineVote("Momentum", "NEUTRAL", 8, "RSI Neutral")
+    return EngineVote("Momentum", "NEUTRAL", 6, "RSI Neutral")
 
 
-def _engine_volume_flow(ind_5m: pd.DataFrame, snap: MarketSnapshot, cfg: QuantXConfig) -> EngineVote:
+def _engine_volume_flow(
+    df_5m: pd.DataFrame, ind_5m: pd.DataFrame, snap: MarketSnapshot, cfg: QuantXConfig
+) -> EngineVote:
     last = ind_5m.iloc[-1]
     vwap = float(last["vwap"])
     rvol = float(last["rvol"])
-    depth = snap.depth_imbalance
+    flow_side, delta_ratio, close_pos = _buyer_seller_pressure(df_5m)
 
-    if rvol < 1.10:
-        return EngineVote("VolumeFlow", "NEUTRAL", 6, f"Low RVOL {rvol:.1f}x")
-    pts = 25 if rvol >= cfg.rvol_min else 19
-    if snap.ltp >= vwap and depth >= 0.52:
-        return EngineVote("VolumeFlow", "LONG", pts, f"VWAP+ RVOL {rvol:.1f}x")
-    if snap.ltp <= vwap and depth <= 0.48:
-        return EngineVote("VolumeFlow", "SHORT", pts, f"VWAP- RVOL {rvol:.1f}x")
-    return EngineVote("VolumeFlow", "NEUTRAL", 8, "VWAP Conflict")
+    if rvol < cfg.rvol_min:
+        return EngineVote("BuyerSeller", "NEUTRAL", 5, f"Low RVOL {rvol:.1f}x")
+    if flow_side == "BUYERS" and snap.ltp >= vwap and snap.depth_imbalance >= 0.54:
+        return EngineVote("BuyerSeller", "LONG", 25, f"Buyers {delta_ratio:+.2f} Close {close_pos:.0%}")
+    if flow_side == "SELLERS" and snap.ltp <= vwap and snap.depth_imbalance <= 0.46:
+        return EngineVote("BuyerSeller", "SHORT", 25, f"Sellers {delta_ratio:+.2f} Close {close_pos:.0%}")
+    return EngineVote("BuyerSeller", "NEUTRAL", 6, "No Buyer/Seller Dominance")
+
+
+def _structural_sl(df_5m: pd.DataFrame, side: str, entry: float, atr: float) -> float:
+    """Place SL at actual recent swing low/high + 0.35x ATR cushion, bounded 1.3x-2.4x ATR."""
+    win = df_5m.iloc[-10:]
+    min_sl = atr * 1.30
+    max_sl = atr * 2.40
+    if side == "LONG":
+        raw_dist = (entry - float(win["low"].min())) + (atr * 0.35)
+        sl_dist = max(min_sl, min(max_sl, raw_dist))
+        return round(entry - sl_dist, 2)
+    raw_dist = (float(win["high"].max()) - entry) + (atr * 0.35)
+    sl_dist = max(min_sl, min(max_sl, raw_dist))
+    return round(entry + sl_dist, 2)
+
+
+def evaluate_event_signal(
+    snapshot: MarketSnapshot,
+    df_5m: pd.DataFrame,
+    df_15m: pd.DataFrame,
+    df_1h: pd.DataFrame,
+    cfg: QuantXConfig,
+) -> Optional[TradeSignal]:
+    """Rare High-RR Event Reversal: 15m/1H Liquidity Sweep + Buyer/Seller Climax (2.75R TP)."""
+    ok, _ = passes_liquidity_gate(snapshot, cfg)
+    if not ok or len(df_5m) < 30 or len(df_15m) < 15:
+        return None
+
+    ind_5m = compute_indicators(df_5m)
+    last = ind_5m.iloc[-1]
+    atr = float(last["atr"])
+    adx = float(last["adx"])
+    rvol = float(last["rvol"])
+    if atr <= 0 or rvol < 1.65:
+        return None
+
+    flow_side, delta_ratio, close_pos = _buyer_seller_pressure(df_5m)
+    win15 = df_15m.iloc[-14:-1]
+    major_hi = float(win15["high"].max())
+    major_lo = float(win15["low"].min())
+    prev15 = df_15m.iloc[-2]
+    curr15 = df_15m.iloc[-1]
+    ltp = float(snapshot.ltp)
+
+    side = None
+    sweep_sl = 0.0
+    if flow_side == "BUYERS" and float(prev15["low"]) < major_lo and float(curr15["close"]) > major_lo:
+        side = "LONG"
+        sweep_sl = round(min(float(prev15["low"]), float(curr15["low"])) - atr * 0.40, 2)
+    elif flow_side == "SELLERS" and float(prev15["high"]) > major_hi and float(curr15["close"]) < major_hi:
+        side = "SHORT"
+        sweep_sl = round(max(float(prev15["high"]), float(curr15["high"])) + atr * 0.40, 2)
+
+    if side is None:
+        return None
+
+    sl_dist = round(abs(ltp - sweep_sl), 2)
+    if sl_dist < atr * 1.2 or sl_dist > atr * 2.8:
+        sweep_sl = _structural_sl(df_5m, side, ltp, atr)
+        sl_dist = round(abs(ltp - sweep_sl), 2)
+
+    return TradeSignal(
+        symbol=snapshot.symbol.upper(),
+        side=side,
+        entry_price=round(ltp, 2),
+        stop_loss=sweep_sl,
+        risk_per_share=sl_dist,
+        atr=round(atr, 2),
+        adx=round(adx, 2),
+        rvol=round(rvol, 2),
+        depth_imbalance=round(snapshot.depth_imbalance, 3),
+        ema20_atr_dist=round(abs(ltp - float(last["ema20"])) / atr, 2),
+        score=98,
+        reason=f"[EVENT REVERSAL] 15m/1H Sweep + {flow_side} RVOL {rvol:.1f}x ({delta_ratio:+.2f})",
+        tp_r=2.75,
+        trade_type="EVENT",
+    )
 
 
 def evaluate_signal(
@@ -127,7 +236,11 @@ def evaluate_signal(
     df_1h: pd.DataFrame,
     cfg: QuantXConfig,
 ) -> Optional[TradeSignal]:
-    """Run all 5 engines (Liquidity Gate + 4 Alpha Engines) and return consensus signal."""
+    """Run Event Reversal first, then 4/4 Buyer/Seller-confirmed Structural SMC Engine."""
+    ev = evaluate_event_signal(snapshot, df_5m, df_15m, df_1h, cfg)
+    if ev is not None:
+        return ev
+
     ok, _ = passes_liquidity_gate(snapshot, cfg)
     if not ok or len(df_5m) < 25 or len(df_15m) < 10 or len(df_1h) < 5:
         return None
@@ -140,20 +253,23 @@ def evaluate_signal(
     if atr <= 0:
         return None
 
-    votes: List[EngineVote] = [
-        _engine_trend_lock(df_15m, df_1h),
-        _engine_smc_structure(df_5m, snapshot.ltp),
-        _engine_momentum(ind_5m, snapshot.ltp, cfg),
-        _engine_volume_flow(ind_5m, snapshot, cfg),
-    ]
+    v_trend = _engine_trend_lock(df_15m, df_1h)
+    v_smc = _engine_smc_structure(df_5m, snapshot.ltp)
+    v_mom = _engine_momentum(ind_5m, snapshot.ltp, cfg)
+    v_flow = _engine_volume_flow(df_5m, ind_5m, snapshot, cfg)
 
+    # Mandatory Buyer/Seller confirmation — never enter without active orderflow
+    if v_flow.direction == "NEUTRAL":
+        return None
+
+    votes: List[EngineVote] = [v_trend, v_smc, v_mom, v_flow]
     long_votes = [v for v in votes if v.direction == "LONG"]
     short_votes = [v for v in votes if v.direction == "SHORT"]
 
-    if len(long_votes) >= 3 and len(short_votes) == 0:
+    if len(long_votes) >= 3 and len(short_votes) == 0 and v_flow.direction == "LONG":
         side = "LONG"
         aligned = long_votes
-    elif len(short_votes) >= 3 and len(long_votes) == 0:
+    elif len(short_votes) >= 3 and len(long_votes) == 0 and v_flow.direction == "SHORT":
         side = "SHORT"
         aligned = short_votes
     else:
@@ -161,13 +277,14 @@ def evaluate_signal(
 
     consensus_bonus = 18 if len(aligned) == 3 else 12
     total_score = min(100, sum(v.score for v in aligned) + consensus_bonus)
-    if total_score < 80:
+    if total_score < 88:
         return None
 
-    sl_dist = round(atr * (cfg.atr_sl_mult + cfg.atr_wick_cushion), 2)
+    stop_loss = _structural_sl(df_5m, side, snapshot.ltp, atr)
+    sl_dist = round(abs(snapshot.ltp - stop_loss), 2)
     if sl_dist <= 0:
         return None
-    stop_loss = round(snapshot.ltp - sl_dist, 2) if side == "LONG" else round(snapshot.ltp + sl_dist, 2)
+
     ema_dist = round(abs(snapshot.ltp - ema20) / atr, 2)
     tags = " | ".join(f"{v.name}:OK" for v in aligned)
 
@@ -183,5 +300,7 @@ def evaluate_signal(
         depth_imbalance=round(snapshot.depth_imbalance, 3),
         ema20_atr_dist=ema_dist,
         score=total_score,
-        reason=f"[{len(aligned)}/4 Engines] {tags}",
+        reason=f"[{len(aligned)}/4 + Flow] {tags}",
+        tp_r=1.80,
+        trade_type="SMC",
     )
