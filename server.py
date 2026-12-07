@@ -178,7 +178,7 @@ def run_autonomous_cycle() -> None:
             turnover_cr=1450.0,
         )
         sig = evaluate_signal(snap, df_5m, df_15m, df_1h, cfg)
-        if sig is not None and sig.score >= 93 and (nifty_bias == 'BOTH' or sig.side == nifty_bias):
+        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 94 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
             found_signals.append(asdict(sig))
             if len(manager.open_positions) < cfg.max_open_trades:
                 manager.open_trade(sig, now_ist=now_ist)
@@ -520,11 +520,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <div class="mono" style="font-size:11px; color:#94A3B8; margin-top:4px;">
                 Entry ₹${p.entry_price} · LTP ₹${p.ltp} · SL ₹${p.active_sl} · Qty ${p.rem_qty}/${p.init_qty}
               </div>
-              <div class="ladder mono">
-                <div class="step ${p.stage >= 1 ? 'done' : ''}">+0.75R</div>
-                <div class="step ${p.stage >= 2 ? 'done' : ''}">TP1 50%</div>
-                <div class="step ${p.stage >= 4 ? 'done' : ''}">TP2 30%</div>
-                <div class="step ${p.stage >= 5 ? 'done' : ''}">TP3 20%</div>
+              <div class="ladder mono" style="grid-template-columns: repeat(3, 1fr);">
+                <div class="step" style="color:#FB7185; border-color:rgba(244,63,94,0.35);">SL ₹${p.active_sl} (-1R)</div>
+                <div class="step ${rM >= 0 ? 'done' : ''}">Now ${rM >= 0 ? '+' : ''}${rM.toFixed(2)}R</div>
+                <div class="step" style="color:#34D399; border-color:rgba(16,185,129,0.35);">TP ₹${(p.side === 'LONG' ? (p.entry_price + p.risk_per_share * (p.tp_r || 1.80)) : (p.entry_price - p.risk_per_share * (p.tp_r || 1.80))).toFixed(2)} (+${(p.tp_r || 1.80).toFixed(2)}R)</div>
               </div>
             </div>`;
         }).join('') : '<div class="item-card" style="font-size:12px; color:#94A3B8;">Multi-Engine scanner active... next consensus setup within 25s.</div>';
