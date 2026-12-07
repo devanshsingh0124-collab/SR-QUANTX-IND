@@ -35,6 +35,8 @@ class OpenPosition:
     score: int
     opened_at_iso: str
     setup: str
+    tp_r: float = 1.80
+    trade_type: str = "SMC"
 
 
 @dataclass
@@ -155,7 +157,7 @@ class TradeManager:
         if not ok:
             return None
         qty = self.calculate_position_size(signal)
-        if qty <= 0 or (qty * signal.risk_per_share) < (self.cfg.capital * 0.009):
+        if qty <= 0 or (qty * signal.risk_per_share) < (self.cfg.capital * 0.006):
             return None  # Skip BP-capped trades where actual risk < 0.9% (fee drag protection)
 
         order_side = "BUY" if signal.side == "LONG" else "SELL"
@@ -181,6 +183,8 @@ class TradeManager:
             score=signal.score,
             opened_at_iso=now.isoformat(),
             setup=signal.reason,
+            tp_r=signal.tp_r,
+            trade_type=signal.trade_type,
         )
         self.open_positions[signal.symbol] = pos
         self.daily_trades_count += 1
@@ -250,7 +254,7 @@ class TradeManager:
         return closed
 
     def on_tick(self, symbol: str, ltp: float, now_ist: Optional[datetime] = None) -> Optional[str]:
-        """Process live price tick through the 50/30/20 Profit-Lock R-ladder."""
+        """Direct Fixed SL (-1.0R) and Direct Fixed TP (+1.75R) — zero BE, zero partial exits."""
         now = now_ist or datetime.now(IST)
         if now.strftime("%H:%M") >= self.cfg.hard_exit_ist and self.open_positions:
             self.kill_switch("15:12 IST AUTO-SQUARE-OFF", {symbol: ltp}, now)
@@ -261,56 +265,18 @@ class TradeManager:
             return None
         pos.ltp = ltp
 
-        # 1. Stop-loss check
+        # 1. Direct Fixed Stop-Loss (-1.0R)
         if (pos.side == "LONG" and ltp <= pos.active_sl) or (pos.side == "SHORT" and ltp >= pos.active_sl):
-            reason = "Trailing SL Hit (Profit Locked)" if pos.stage >= 2 else "Anti-Wick SL Hit"
-            self.close_position(symbol, ltp, reason, now)
+            self.close_position(symbol, ltp, "Direct SL Hit (-1.0R)", now)
             return "SL_HIT"
 
+        # 2. Direct Logic-Driven Take-Profit (1.80R SMC / 2.75R Event Reversal)
         diff = (ltp - pos.entry_price) if pos.side == "LONG" else (pos.entry_price - ltp)
         r_mult = diff / pos.risk_per_share if pos.risk_per_share > 0 else 0.0
-        sign = 1.0 if pos.side == "LONG" else -1.0
-
-        # 2. +0.75R -> Slash risk by 50%
-        if pos.stage < 1 and r_mult >= self.cfg.r_risk_slash:
-            pos.stage = 1
-            pos.active_sl = round(pos.entry_price - sign * (0.50 * pos.risk_per_share), 2)
-            self.notifier.send("SL", f"{symbol} +0.75R · Risk slashed 50%, SL -> ₹{pos.active_sl:.2f}")
-
-        # 3. TP1 (+1.50R) -> Book 50% + Fee-Covered Breakeven (+0.35R) lock
-        if pos.stage < 2 and r_mult >= self.cfg.r_tp1:
-            pos.stage = 2
-            self._partial_book(pos, 0.50, ltp, "TP1")
-            pos.active_sl = round(pos.entry_price + sign * (0.35 * pos.risk_per_share), 2)
-
-        # 4. +1.75R -> Trail SL to +0.90R
-        if pos.stage < 3 and r_mult >= self.cfg.r_trail_mid:
-            pos.stage = 3
-            pos.active_sl = round(pos.entry_price + sign * (0.90 * pos.risk_per_share), 2)
-
-        # 5. TP2 (+2.30R) -> Book 30% (if capital >= 25k) or trail runner only (if < 25k to save brokerage)
-        if pos.stage < 4 and r_mult >= self.cfg.r_tp2:
-            pos.stage = 4
-            if self.cfg.capital >= 25000.0:
-                self._partial_book(pos, 0.30, ltp, "TP2")
-            pos.active_sl = round(pos.entry_price + sign * (1.45 * pos.risk_per_share), 2)
-
-        # 6. +2.90R -> Ratchet SL to +2.20R
-        if pos.stage < 5 and r_mult >= self.cfg.r_trail_high:
-            pos.stage = 5
-            pos.active_sl = round(pos.entry_price + sign * (2.20 * pos.risk_per_share), 2)
-
-        # 7. TP3 (+3.50R) -> Close remaining 20% runner
-        if r_mult >= self.cfg.r_tp3:
-            self.close_position(symbol, ltp, "TP3 Runner Hit (+3.50R)", now)
-            return "TP3_HIT"
-
-        # 8. 45-minute stalled-loser cut
-        opened_dt = datetime.fromisoformat(pos.opened_at_iso)
-        elapsed_min = (now - opened_dt).total_seconds() / 60.0
-        if elapsed_min >= self.cfg.stalled_loser_minutes and r_mult <= self.cfg.stalled_loser_r:
-            self.close_position(symbol, ltp, "45m Stalled-Loser Rule Cut", now)
-            return "STALLED_CUT"
+        target_r = pos.tp_r if pos.tp_r > 0 else self.cfg.r_tp1
+        if r_mult >= target_r:
+            self.close_position(symbol, ltp, f"{pos.trade_type} Direct TP Hit (+{target_r:.2f}R)", now)
+            return "TP_HIT"
 
         return "UPDATED"
 
