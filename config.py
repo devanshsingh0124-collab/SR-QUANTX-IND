@@ -76,13 +76,13 @@ class QuantXConfig:
     rvol_min: float = 1.30
     depth_long_min: float = 0.56
     depth_short_max: float = 0.44
-    ema20_max_atr_dist: float = 1.50
+    ema20_max_atr_dist: float = 1.25
     atr_sl_mult: float = 1.75
     atr_wick_cushion: float = 0.25
 
     # 50/30/20 Profit-Lock R-Multiple Ladder
     r_risk_slash: float = 0.75
-    r_tp1: float = 1.50
+    r_tp1: float = 1.75  # Direct Fixed TP (1:1.75 RR)
     r_trail_mid: float = 1.75
     r_tp2: float = 2.30
     r_trail_high: float = 2.90
