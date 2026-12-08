@@ -66,9 +66,9 @@ def _buyer_seller_pressure(df_5m: pd.DataFrame) -> tuple[str, float, float]:
     last_rng = max(0.01, float(last["high"]) - float(last["low"]))
     close_pos = (float(last["close"]) - float(last["low"])) / last_rng  # 0=low, 1=high
 
-    if delta_ratio >= 0.18 and close_pos >= 0.65:
+    if delta_ratio >= 0.12 and close_pos >= 0.58:
         return "BUYERS", round(delta_ratio, 3), round(close_pos, 2)
-    if delta_ratio <= -0.18 and close_pos <= 0.35:
+    if delta_ratio <= -0.12 and close_pos <= 0.42:
         return "SELLERS", round(delta_ratio, 3), round(close_pos, 2)
     return "BALANCED", round(delta_ratio, 3), round(close_pos, 2)
 
@@ -145,9 +145,9 @@ def _engine_volume_flow(
 
     if rvol < cfg.rvol_min:
         return EngineVote("BuyerSeller", "NEUTRAL", 5, f"Low RVOL {rvol:.1f}x")
-    if flow_side == "BUYERS" and snap.ltp >= vwap and snap.depth_imbalance >= 0.54:
+    if flow_side == "BUYERS" and snap.ltp >= vwap and snap.depth_imbalance >= 0.52:
         return EngineVote("BuyerSeller", "LONG", 25, f"Buyers {delta_ratio:+.2f} Close {close_pos:.0%}")
-    if flow_side == "SELLERS" and snap.ltp <= vwap and snap.depth_imbalance <= 0.46:
+    if flow_side == "SELLERS" and snap.ltp <= vwap and snap.depth_imbalance <= 0.48:
         return EngineVote("BuyerSeller", "SHORT", 25, f"Sellers {delta_ratio:+.2f} Close {close_pos:.0%}")
     return EngineVote("BuyerSeller", "NEUTRAL", 6, "No Buyer/Seller Dominance")
 
