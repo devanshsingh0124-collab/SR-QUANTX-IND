@@ -178,7 +178,7 @@ def run_autonomous_cycle() -> None:
             turnover_cr=1450.0,
         )
         sig = evaluate_signal(snap, df_5m, df_15m, df_1h, cfg)
-        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 94 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
+        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 90 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
             found_signals.append(asdict(sig))
             if len(manager.open_positions) < cfg.max_open_trades:
                 manager.open_trade(sig, now_ist=now_ist)
