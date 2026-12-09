@@ -66,9 +66,9 @@ def _buyer_seller_pressure(df_5m: pd.DataFrame) -> tuple[str, float, float]:
     last_rng = max(0.01, float(last["high"]) - float(last["low"]))
     close_pos = (float(last["close"]) - float(last["low"])) / last_rng  # 0=low, 1=high
 
-    if delta_ratio >= 0.12 and close_pos >= 0.58:
+    if delta_ratio >= 0.08 and close_pos >= 0.55:
         return "BUYERS", round(delta_ratio, 3), round(close_pos, 2)
-    if delta_ratio <= -0.12 and close_pos <= 0.42:
+    if delta_ratio <= -0.08 and close_pos <= 0.45:
         return "SELLERS", round(delta_ratio, 3), round(close_pos, 2)
     return "BALANCED", round(delta_ratio, 3), round(close_pos, 2)
 
@@ -143,7 +143,7 @@ def _engine_volume_flow(
     rvol = float(last["rvol"])
     flow_side, delta_ratio, close_pos = _buyer_seller_pressure(df_5m)
 
-    if rvol < cfg.rvol_min:
+    if rvol < 0.95:
         return EngineVote("BuyerSeller", "NEUTRAL", 5, f"Low RVOL {rvol:.1f}x")
     if flow_side == "BUYERS" and snap.ltp >= vwap and snap.depth_imbalance >= 0.52:
         return EngineVote("BuyerSeller", "LONG", 25, f"Buyers {delta_ratio:+.2f} Close {close_pos:.0%}")
@@ -277,7 +277,7 @@ def evaluate_signal(
 
     consensus_bonus = 18 if len(aligned) == 3 else 12
     total_score = min(100, sum(v.score for v in aligned) + consensus_bonus)
-    if total_score < 88:
+    if total_score < 82:
         return None
 
     stop_loss = _structural_sl(df_5m, side, snapshot.ltp, atr)
