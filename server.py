@@ -46,6 +46,7 @@ ENGINE_STATE = {
     "scan_cycles": 0,
     "rr_index": 0,
     "last_signals": [],
+    "scan_diag": "Waiting for NSE session...",
     "peak_equity": cfg.capital,
     "max_drawdown_pct": 0.0,
 }
@@ -152,10 +153,12 @@ def run_autonomous_cycle() -> None:
 
     nifty_bias = get_nifty_regime()
     found_signals: List[dict] = []
+    scanned_ok = 0
     for sym in batch:
         df_5m = fetch_yahoo_nse_5m(sym)
         if df_5m is None:
             continue
+        scanned_ok += 1
         df_15m = resample_timeframe(df_5m, 3)
         df_1h = resample_timeframe(df_5m, 12)
         ltp = round(float(df_5m.iloc[-1]["close"]), 2)
@@ -178,11 +181,12 @@ def run_autonomous_cycle() -> None:
             turnover_cr=1450.0,
         )
         sig = evaluate_signal(snap, df_5m, df_15m, df_1h, cfg)
-        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 90 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
+        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 85 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
             found_signals.append(asdict(sig))
             if len(manager.open_positions) < cfg.max_open_trades:
                 manager.open_trade(sig, now_ist=now_ist)
 
+    ENGINE_STATE["scan_diag"] = f"Nifty:{nifty_bias} | Batch:{scanned_ok}/5 | Hits:{len(found_signals)}"
     if found_signals:
         ENGINE_STATE["last_signals"] = found_signals[:8]
 
@@ -497,7 +501,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         const sigCount = d.last_signals.length;
         document.getElementById('deskText').textContent =
           sigCount ? ('ENSEMBLE (' + sigCount + '): ' + d.last_signals.map(s => s.symbol + ' ' + s.side + ' [' + s.score + ']').join(' · '))
-                   : ('WATCHING 15M/1H LEVELS · ' + d.closed_trades.length + ' CLOSED · WR: ' + d.win_rate.toFixed(0) + '%');
+                   : ((d.scan_diag || 'WATCHING 15M/1H LEVELS') + ' · ' + d.closed_trades.length + ' CLOSED · WR: ' + d.win_rate.toFixed(0) + '%');
 
         const ot = document.getElementById('openTrades');
         ot.innerHTML = d.open_positions.length ? d.open_positions.map(p => {
@@ -790,6 +794,7 @@ def sr_status() -> dict:
         "scan_cycles": ENGINE_STATE["scan_cycles"],
         "paper_24x7": ENGINE_STATE["paper_24x7"],
         "last_signals": ENGINE_STATE["last_signals"],
+        "scan_diag": ENGINE_STATE["scan_diag"],
         "equity": equity,
         "floating_pnl": round(floating, 2),
         "wins": wins,
