@@ -79,10 +79,12 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     dx = (100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)).fillna(0.0)
     out["adx"] = dx.ewm(alpha=1 / 14, adjust=False).mean()
 
-    # Session VWAP & Relative Volume
+    # Intraday Rolling VWAP (last 24 bars = 2h, prevents 5-day Yahoo lag) & Relative Volume
     typical_price = (high + low + close) / 3.0
-    cum_vol = vol.cumsum().replace(0, np.nan)
-    out["vwap"] = (typical_price * vol).cumsum() / cum_vol
+    pv = typical_price * vol
+    roll_pv = pv.rolling(24, min_periods=1).sum()
+    roll_vol = vol.rolling(24, min_periods=1).sum().replace(0, np.nan)
+    out["vwap"] = roll_pv / roll_vol
     vol_ma = vol.rolling(20, min_periods=5).mean().replace(0, np.nan)
     out["rvol"] = (vol / vol_ma).fillna(1.0)
 
