@@ -79,7 +79,7 @@ def get_nifty_regime() -> str:
 def fetch_yahoo_nse_5m(symbol: str) -> Optional[pd.DataFrame]:
     now_ts = time.monotonic()
     cached = CANDLE_CACHE.get(symbol)
-    if cached and (now_ts - cached[0]) < 120.0:
+    if cached and (now_ts - cached[0]) < 60.0:
         return cached[1]
 
     ticker = symbol if symbol.startswith("^") else f"{symbol}.NS"
@@ -148,8 +148,8 @@ def run_autonomous_cycle() -> None:
         return
 
     start = ENGINE_STATE["rr_index"] % len(SCAN_SYMBOLS)
-    batch = [SCAN_SYMBOLS[(start + i) % len(SCAN_SYMBOLS)] for i in range(5)]
-    ENGINE_STATE["rr_index"] = (start + 5) % len(SCAN_SYMBOLS)
+    batch = [SCAN_SYMBOLS[(start + i) % len(SCAN_SYMBOLS)] for i in range(10)]
+    ENGINE_STATE["rr_index"] = (start + 10) % len(SCAN_SYMBOLS)
 
     nifty_bias = get_nifty_regime()
     found_signals: List[dict] = []
@@ -174,19 +174,19 @@ def run_autonomous_cycle() -> None:
         snap = MarketSnapshot(
             symbol=sym,
             ltp=ltp,
-            bid=round(ltp - 0.05, 2),
-            ask=round(ltp + 0.05, 2),
+            bid=round(ltp * 0.9998, 2),
+            ask=round(ltp * 1.0002, 2),
             bid_qty=vol * buy_ratio,
             ask_qty=vol * (1.0 - buy_ratio),
             turnover_cr=1450.0,
         )
         sig = evaluate_signal(snap, df_5m, df_15m, df_1h, cfg)
-        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 85 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
+        if sig is not None and ((sig.trade_type == 'EVENT') or (sig.score >= 90) or (sig.score >= 80 and (nifty_bias == 'BOTH' or sig.side == nifty_bias))):
             found_signals.append(asdict(sig))
             if len(manager.open_positions) < cfg.max_open_trades:
                 manager.open_trade(sig, now_ist=now_ist)
 
-    ENGINE_STATE["scan_diag"] = f"Nifty:{nifty_bias} | Batch:{scanned_ok}/5 | Hits:{len(found_signals)}"
+    ENGINE_STATE["scan_diag"] = f"Nifty:{nifty_bias} | Batch:{scanned_ok}/10 | Hits:{len(found_signals)}"
     if found_signals:
         ENGINE_STATE["last_signals"] = found_signals[:8]
 
