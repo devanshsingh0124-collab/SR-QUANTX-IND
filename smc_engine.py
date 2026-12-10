@@ -45,8 +45,8 @@ def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
 
 
 def _buyer_seller_pressure(df_5m: pd.DataFrame) -> tuple[str, float, float]:
-    """Detect real buyer/seller dominance over the last 3 bars (body + volume delta)."""
-    recent = df_5m.iloc[-3:]
+    """Detect real buyer/seller dominance over last 4 bars, ignoring incomplete 0-vol live bar."""
+    recent = df_5m.iloc[-4:]
     net_delta = 0.0
     total_vol = 0.0
     for _, row in recent.iterrows():
@@ -56,19 +56,22 @@ def _buyer_seller_pressure(df_5m: pd.DataFrame) -> tuple[str, float, float]:
         cl = float(row["close"])
         vol = max(1.0, float(row["volume"]))
         rng = max(0.01, hi - lo)
-        # Signed body ratio (-1 seller dominated to +1 buyer dominated)
         body_bias = (cl - op) / rng
         net_delta += body_bias * vol
         total_vol += vol
 
-    delta_ratio = net_delta / max(1.0, total_vol)  # -1.0 to +1.0
+    delta_ratio = net_delta / max(1.0, total_vol)
+    # Use last completed bar if current forming bar has tiny/zero volume
+    avg_vol = float(df_5m["volume"].iloc[-20:-1].mean()) if len(df_5m) >= 21 else float(df_5m["volume"].mean())
     last = df_5m.iloc[-1]
+    if len(df_5m) >= 2 and float(last["volume"]) < max(1.0, avg_vol * 0.25):
+        last = df_5m.iloc[-2]
     last_rng = max(0.01, float(last["high"]) - float(last["low"]))
-    close_pos = (float(last["close"]) - float(last["low"])) / last_rng  # 0=low, 1=high
+    close_pos = (float(last["close"]) - float(last["low"])) / last_rng
 
-    if delta_ratio >= 0.08 and close_pos >= 0.55:
+    if delta_ratio >= 0.06 and close_pos >= 0.52:
         return "BUYERS", round(delta_ratio, 3), round(close_pos, 2)
-    if delta_ratio <= -0.08 and close_pos <= 0.45:
+    if delta_ratio <= -0.06 and close_pos <= 0.48:
         return "SELLERS", round(delta_ratio, 3), round(close_pos, 2)
     return "BALANCED", round(delta_ratio, 3), round(close_pos, 2)
 
@@ -124,13 +127,13 @@ def _engine_momentum(ind_5m: pd.DataFrame, ltp: float, cfg: QuantXConfig) -> Eng
     ema_dist = abs(ltp - ema20) / atr
     if ema_dist > cfg.ema20_max_atr_dist:
         return EngineVote("Momentum", "NEUTRAL", 0, f"Chasing {ema_dist:.1f}x")
-    if adx < 20.0:
+    if adx < 18.0:
         return EngineVote("Momentum", "NEUTRAL", 4, f"Weak ADX {adx:.0f}")
 
     pts = 25 if adx >= 25.0 else 20
-    if ltp > ema20 and 52.0 <= rsi_val <= 72.0:
+    if ltp > ema20 and 48.0 <= rsi_val <= 75.0:
         return EngineVote("Momentum", "LONG", pts, f"ADX {adx:.0f} RSI {rsi_val:.0f}")
-    if ltp < ema20 and 28.0 <= rsi_val <= 48.0:
+    if ltp < ema20 and 25.0 <= rsi_val <= 52.0:
         return EngineVote("Momentum", "SHORT", pts, f"ADX {adx:.0f} RSI {rsi_val:.0f}")
     return EngineVote("Momentum", "NEUTRAL", 6, "RSI Neutral")
 
@@ -139,11 +142,13 @@ def _engine_volume_flow(
     df_5m: pd.DataFrame, ind_5m: pd.DataFrame, snap: MarketSnapshot, cfg: QuantXConfig
 ) -> EngineVote:
     last = ind_5m.iloc[-1]
+    prev = ind_5m.iloc[-2] if len(ind_5m) >= 2 else last
     vwap = float(last["vwap"])
-    rvol = float(last["rvol"])
+    # Use max of current forming bar and last completed bar so partial 5m candles don't block trades
+    rvol = max(float(last["rvol"]), float(prev["rvol"]))
     flow_side, delta_ratio, close_pos = _buyer_seller_pressure(df_5m)
 
-    if rvol < 0.95:
+    if rvol < 0.85:
         return EngineVote("BuyerSeller", "NEUTRAL", 5, f"Low RVOL {rvol:.1f}x")
     if flow_side == "BUYERS" and snap.ltp >= vwap and snap.depth_imbalance >= 0.52:
         return EngineVote("BuyerSeller", "LONG", 25, f"Buyers {delta_ratio:+.2f} Close {close_pos:.0%}")
@@ -182,8 +187,9 @@ def evaluate_event_signal(
     last = ind_5m.iloc[-1]
     atr = float(last["atr"])
     adx = float(last["adx"])
-    rvol = float(last["rvol"])
-    if atr <= 0 or rvol < 1.65:
+    prev_ev = ind_5m.iloc[-2] if len(ind_5m) >= 2 else last
+    rvol = max(float(last["rvol"]), float(prev_ev["rvol"]))
+    if atr <= 0 or rvol < 1.50:
         return None
 
     flow_side, delta_ratio, close_pos = _buyer_seller_pressure(df_5m)
@@ -277,7 +283,7 @@ def evaluate_signal(
 
     consensus_bonus = 18 if len(aligned) == 3 else 12
     total_score = min(100, sum(v.score for v in aligned) + consensus_bonus)
-    if total_score < 82:
+    if total_score < 80:
         return None
 
     stop_loss = _structural_sl(df_5m, side, snapshot.ltp, atr)
