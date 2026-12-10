@@ -69,14 +69,14 @@ class QuantXConfig:
 
     # Institutional liquidity gate
     min_turnover_cr: float = 500.0
-    max_spread_pct: float = 0.0005  # 0.05%
+    max_spread_pct: float = 0.0015  # 0.15% (supports Rs 100+ Nifty stocks)
 
     # SMC & Momentum filters (NSE 15m+1H trend, 5m entry)
     adx_min: float = 22.0
     rvol_min: float = 1.30
     depth_long_min: float = 0.56
     depth_short_max: float = 0.44
-    ema20_max_atr_dist: float = 1.25
+    ema20_max_atr_dist: float = 1.80
     atr_sl_mult: float = 1.75
     atr_wick_cushion: float = 0.25
 
