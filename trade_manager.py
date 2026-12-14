@@ -144,8 +144,17 @@ class TradeManager:
             return False, f"Outside NSE entry window ({self.cfg.entry_start_ist}-{self.cfg.entry_cutoff_ist} IST)"
         if len(self.open_positions) >= self.cfg.max_open_trades:
             return False, f"Max open trades ({self.cfg.max_open_trades}) reached"
-        if self.daily_trades_count >= self.cfg.max_daily_trades:
+        if self.cfg.max_daily_trades > 0 and self.daily_trades_count >= self.cfg.max_daily_trades:
             return False, f"Max daily trades ({self.cfg.max_daily_trades}) reached"
+        for c in self.closed_trades[:10]:
+            if c.symbol == signal.symbol:
+                try:
+                    c_dt = datetime.fromisoformat(c.closed_at_iso)
+                    if (now - c_dt).total_seconds() < 900:
+                        return False, f"{signal.symbol} 15m cooldown active"
+                except Exception:
+                    pass
+                break
         if signal.symbol in self.open_positions:
             return False, f"{signal.symbol} already open"
         if self.profit_lock_active and signal.score < self.cfg.profit_lock_min_score:
