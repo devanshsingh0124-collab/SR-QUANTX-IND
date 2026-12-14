@@ -65,7 +65,7 @@ class QuantXConfig:
     profit_lock_min_score: int = 95         # Only A+ >= 95 setups in Profit-Lock
     max_daily_loss_pct: float = 0.030       # -2.5% daily circuit breaker
     max_open_trades: int = _env_int("QUANTX_MAX_OPEN_TRADES", 2)
-    max_daily_trades: int = _env_int("QUANTX_MAX_DAILY_TRADES", 2)
+    max_daily_trades: int = _env_int("QUANTX_MAX_DAILY_TRADES", 0)  # 0 = Unlimited (guarded by -3% daily loss limit)
 
     # Institutional liquidity gate
     min_turnover_cr: float = 500.0
