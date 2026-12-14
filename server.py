@@ -488,7 +488,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('vScale').textContent = 'Lot Scale: ' + d.lot_scale.toFixed(2) + '× (' + modeTag + ')';
         document.getElementById('vCosts').textContent = '-₹' + Math.round(d.total_costs).toLocaleString('en-IN');
 
-        document.getElementById('gDaily').textContent = d.daily_trades_count + ' / ' + d.max_daily_trades;
+        document.getElementById('gDaily').textContent = d.max_daily_trades > 0 ? (d.daily_trades_count + ' / ' + d.max_daily_trades) : (d.daily_trades_count + ' / UNLIMITED');
         document.getElementById('gLoss').textContent = fmtINR(d.today_net_pnl !== undefined ? d.today_net_pnl : d.realized_net_pnl) + ' / -₹' + Math.round(d.capital * 0.030).toLocaleString('en-IN');
         document.getElementById('gRisk').textContent = (d.profit_lock_active ? '0.75%' : '1.5%') + ' (~' + fmtINR(d.capital * (d.profit_lock_active ? 0.005 : 0.015), false) + ')';
         document.getElementById('gFeed').textContent = d.halted ? 'HALTED' : 'ACTIVE / CLEAR';
