@@ -53,9 +53,9 @@ class QuantXConfig:
     static_ip_label: str = os.getenv("QUANTX_STATIC_IP", "UNSET_CONFIGURE_VPS_IP")
 
     # Session timings (IST)
-    entry_start_ist: str = "09:30"
-    entry_cutoff_ist: str = "14:30"
-    hard_exit_ist: str = "15:12"
+    entry_start_ist: str = "09:45"
+    entry_cutoff_ist: str = "12:30"
+    hard_exit_ist: str = "15:00"
 
     # Risk & Profit-Lock parameters
     risk_pct: float = _env_float("QUANTX_RISK_PCT", 0.015)           # 1.0% standard
@@ -65,7 +65,7 @@ class QuantXConfig:
     profit_lock_min_score: int = 95         # Only A+ >= 95 setups in Profit-Lock
     max_daily_loss_pct: float = 0.030       # -2.5% daily circuit breaker
     max_open_trades: int = _env_int("QUANTX_MAX_OPEN_TRADES", 2)
-    max_daily_trades: int = _env_int("QUANTX_MAX_DAILY_TRADES", 0)  # 0 = Unlimited (guarded by -3% daily loss limit)
+    max_daily_trades: int = _env_int("QUANTX_MAX_DAILY_TRADES", 2)  # Backtest-verified: 2 high-conviction ORB30 trades/day
 
     # Institutional liquidity gate
     min_turnover_cr: float = 500.0
@@ -82,7 +82,7 @@ class QuantXConfig:
 
     # 50/30/20 Profit-Lock R-Multiple Ladder
     r_risk_slash: float = 0.75
-    r_tp1: float = 1.75  # Direct Fixed TP (1:1.75 RR)
+    r_tp1: float = 2.50  # Backtest-verified ORB30 Fixed TP (2.50R)
     r_trail_mid: float = 1.75
     r_tp2: float = 2.30
     r_trail_high: float = 2.90
