@@ -266,7 +266,7 @@ class TradeManager:
         """Direct Fixed SL (-1.0R) and Direct Fixed TP (+1.75R) — zero BE, zero partial exits."""
         now = now_ist or datetime.now(IST)
         if now.strftime("%H:%M") >= self.cfg.hard_exit_ist and self.open_positions:
-            self.kill_switch("15:12 IST AUTO-SQUARE-OFF", {symbol: ltp}, now)
+            self.kill_switch(f"{self.cfg.hard_exit_ist} IST AUTO-SQUARE-OFF", {symbol: ltp}, now)
             return "AUTO_SQUARE_OFF"
 
         pos = self.open_positions.get(symbol)
